@@ -2,6 +2,10 @@ node_modules
 dist
 tools/raw
 
+# Local caches and publication verification receipts
+.cache/
+.verification/
+
 # Blender check renders (npm run models -- --preview)
 tools/blender/previews/
 tools/blender/__pycache__/

@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "lexicon-ops", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5281", "--strictPort"], "port": 5281 }
+  ]
+}
