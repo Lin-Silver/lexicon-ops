@@ -35,13 +35,23 @@ jobs:
           if ($files.Count -ne 1) { throw "Expected exactly one EXE" }
           if ($files[0].Length -lt 1MB) { throw 'EXE unexpectedly small' }
           Write-Host "Built $($files[0].Name) ($([math]::Round($files[0].Length / 1MB, 1)) MiB)"
-      - name: Publish GitHub Release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+      - name: Publish preview release
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Lexicon Ops {0}', github.ref_name) || format('Lexicon Ops CI #{0}', github.run_number) }}
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          tag_name: build-${{ github.run_number }}
+          name: 'Lexicon Ops CI ${{ github.run_number }}'
+          prerelease: true
+          generate_release_notes: true
+          files: release-build/*.exe
+          fail_on_unmatched_files: true
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Lexicon Ops ${{ github.ref_name }}
+          prerelease: false
           generate_release_notes: true
           files: release-build/*.exe
           fail_on_unmatched_files: true
