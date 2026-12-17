@@ -1,0 +1,47 @@
+{
+  "name": "lexicon-ops-desktop",
+  "productName": "Lexicon Ops",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "dist:win": "electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "io.github.linsilver.lexiconops",
+    "productName": "Lexicon Ops",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "output": "../release-build"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "game",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Lexicon-Ops-${version}-Windows-${arch}.${ext}"
+    }
+  }
+}
