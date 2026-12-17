@@ -20,3 +20,7 @@ tools/blender/mcp/__pycache__/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Portable EXE builds
+release-build/
+desktop/node_modules/
