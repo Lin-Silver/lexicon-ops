@@ -4,6 +4,7 @@
 
 - 技术：TypeScript + Three.js（仅渲染库，未使用游戏引擎）；碰撞、AI、背包、弹道、经济、学习系统均为自写。
 - 运行：浏览器（推荐 Chrome / Edge，桌面独显）。
+- 在线体验：[魔搭创空间 · LEXICON OPS](https://www.modelscope.cn/studios/RaidenSilver/lexicon-ops)
 
 
 ## 运行
