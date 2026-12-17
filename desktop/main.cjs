@@ -25,7 +25,8 @@ else {
   mainWindow=new BrowserWindow({width:1440,height:900,minWidth:1024,minHeight:640,title:'LEXICON OPS · 词锋行动',autoHideMenuBar:true,backgroundColor:'#080e17',webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
   mainWindow.webContents.on('will-navigate',(event,url)=>{if(!url.startsWith('lexicon://game/'))event.preventDefault();});
   mainWindow.webContents.setWindowOpenHandler(({url})=>{if(url.startsWith('https://'))shell.openExternal(url);return {action:'deny'};});
-  mainWindow.loadURL('lexicon://game/');
+  const safeGraphics = process.argv.includes('--safe-graphics');
+  mainWindow.loadURL(safeGraphics ? 'lexicon://game/?safe-graphics' : 'lexicon://game/');
  });
  app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
 }

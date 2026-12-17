@@ -94,6 +94,12 @@ export class Renderer {
   private composerA!: EffectComposer;
   private composerB!: EffectComposer;
   private copyA!: CopyPass;
+  private worldOutput!: THREE.WebGLRenderTarget;
+  private compatibility = new URLSearchParams(window.location.search).has('safe-graphics');
+  private remainingWorldChecks = 2;
+  private blankWorldFrames = 0;
+  /** The fallback uses an ordinary byte colour buffer and no multi-target or temporal effects. */
+  get graphicsCompatibility() { return this.compatibility; }
   /** Brings stage A's image to the screen: temporal upscaling with TAA, clamped bicubic without. */
   private upscalePass!: UpscalePass | TAAUPass;
   private taa: TAAUPass | null = null;
@@ -112,7 +118,7 @@ export class Renderer {
   readonly vignette = new VignetteEffect({ offset: 0.32, darkness: 0.55 });
   toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
 
-  constructor(readonly canvas: HTMLCanvasElement) {
+  constructor(readonly canvas: HTMLCanvasElement, private readonly recoverBlankWorld = window.location.protocol === 'lexicon:') {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: true });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -209,8 +215,11 @@ export class Renderer {
     const prev = m.onBeforeCompile;
     const key = m.customProgramCacheKey();
     const standard = !!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial;
-    m.onBeforeCompile = (sh, r) => { prev.call(m, sh, r); sh.fragmentShader = injectGbuffer(sh.fragmentShader, standard); };
-    m.customProgramCacheKey = () => `${key}|gb`;
+    m.onBeforeCompile = (sh, r) => {
+      prev.call(m, sh, r);
+      if (!this.compatibility) sh.fragmentShader = injectGbuffer(sh.fragmentShader, standard);
+    };
+    m.customProgramCacheKey = () => this.compatibility ? `${key}|gb-safe` : `${key}|gb`;
     m.needsUpdate = true;
   }
 
@@ -254,7 +263,7 @@ export class Renderer {
     const rebuild = next.aa !== this.pipe.aa || next.ssr !== this.pipe.ssr;
     this.pipe = next;
     if (this.rcas) this.rcas.sharpness = next.sharpen;
-    if (rebuild || (next.sharpen > 0) !== !!this.rcas) this.buildComposer();
+    if (!this.compatibility && (rebuild || (next.sharpen > 0) !== !!this.rcas)) this.buildComposer();
     this.resize();
   }
   get pipeline() { return this.pipe; }
@@ -272,17 +281,20 @@ export class Renderer {
   private buildComposer() {
     this.composerA?.dispose();
     this.composerB?.dispose();
+    const safe = this.compatibility;
+    const aa = safe ? 'fxaa' : this.pipe.aa, ssr = safe ? 'off' : this.pipe.ssr;
+    const frameBufferType = safe ? THREE.UnsignedByteType : THREE.HalfFloatType;
     // ---- stage A: internal resolution (never resized through the composer: that would resize the canvas)
-    const a = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType });
+    const a = new EffectComposer(this.renderer, { frameBufferType });
     a.autoRenderToScreen = false;
-    if (this.pipe.ssr !== 'off') { a.inputBuffer.dispose(); a.inputBuffer = gbufferTarget(); } // world + G-buffer in one draw
+    if (ssr !== 'off') { a.inputBuffer.dispose(); a.inputBuffer = gbufferTarget(); } // world + G-buffer in one draw
     a.addPass(new RenderPass(this.scene, this.camera));
     const depthTap = new DepthTap(); // keeps a world depth copy for the container outlines (AO and TAA share it)
     a.addPass(depthTap);
     // reflections go before AO, so occlusion also darkens what is reflected
-    this.ssr = this.pipe.ssr !== 'off' ? new SSRPass(this.camera, this.scene, this.pipe.ssr) : null;
-    if (this.ssr) { this.ssr.temporal = this.pipe.aa === 'taa'; a.addPass(this.ssr); }
-    if (this.cfg.ao) {
+    this.ssr = ssr !== 'off' ? new SSRPass(this.camera, this.scene, ssr) : null;
+    if (this.ssr) { this.ssr.temporal = aa === 'taa'; a.addPass(this.ssr); }
+    if (this.cfg.ao && !safe) {
       const ao = new N8AOPostPass(this.scene, this.camera, 1, 1);
       ao.configuration.aoRadius = 1.4;
       ao.configuration.distanceFalloff = 0.7;
@@ -292,26 +304,27 @@ export class Renderer {
       ao.setQualityMode(this.cfg.aoQuality);
       a.addPass(ao);
     }
-    this.copyA = new CopyPass();
+    this.worldOutput = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
+    this.copyA = new CopyPass(this.worldOutput);
     a.addPass(this.copyA);
     // ---- stage B: screen resolution
-    const b = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: this.pipe.aa === 'taa' ? this.cfg.msaa : 0 });
-    this.taa = this.pipe.aa === 'taa' ? new TAAUPass(this.camera, depthTap) : null;
+    const b = new EffectComposer(this.renderer, { frameBufferType, multisampling: aa === 'taa' ? this.cfg.msaa : 0 });
+    this.taa = aa === 'taa' ? new TAAUPass(this.camera, depthTap) : null;
     this.upscalePass = this.taa ?? new UpscalePass();
     b.addPass(this.upscalePass);
     this.highlightPass = new HighlightPass(this.camera, depthTap);
     b.addPass(this.highlightPass); // outlines go under the viewmodel and through bloom and tone mapping
     b.addPass(new ViewmodelPass(this.scene, this.camera));
     const effects: any[] = [];
-    if (this.cfg.bloom) effects.push(new BloomEffect({ intensity: 0.35, luminanceThreshold: 1.1, luminanceSmoothing: 0.25, mipmapBlur: true, radius: 0.7 }));
+    if (this.cfg.bloom && !safe) effects.push(new BloomEffect({ intensity: 0.35, luminanceThreshold: 1.1, luminanceSmoothing: 0.25, mipmapBlur: true, radius: 0.7 }));
     effects.push(new HueSaturationEffect({ saturation: 0.04 }));
     effects.push(new BrightnessContrastEffect({ contrast: 0.07 }));
     effects.push(this.toneMapping);
     effects.push(this.vignette);
     b.addPass(new EffectPass(this.camera, ...effects));
-    if (this.pipe.aa === 'smaa') b.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.HIGH })));
-    if (this.pipe.aa === 'fxaa') b.addPass(new EffectPass(this.camera, new FXAAEffect()));
-    this.rcas = this.pipe.sharpen > 0 ? new RCASEffect(this.pipe.sharpen) : null;
+    if (aa === 'smaa') b.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.HIGH })));
+    if (aa === 'fxaa') b.addPass(new EffectPass(this.camera, new FXAAEffect()));
+    this.rcas = !safe && this.pipe.sharpen > 0 ? new RCASEffect(this.pipe.sharpen) : null;
     if (this.rcas) b.addPass(new EffectPass(this.camera, this.rcas));
     this.composerA = a;
     this.composerB = b;
@@ -390,6 +403,39 @@ export class Renderer {
     for (const e of this.cullables) e.obj.visible = e.center.distanceTo(c) - e.radius < e.max;
   }
 
+  /** Startup-only: inspect the world, not the separately rendered gun or HTML HUD. */
+  private worldIsBlank() {
+    const renderer = this.renderer;
+    if (renderer.getContext().isContextLost()) return false;
+    const target = new THREE.WebGLRenderTarget(8, 8, { depthBuffer: false });
+    const copy = new CopyPass(target, false);
+    const previous = renderer.getRenderTarget();
+    try {
+      copy.render(renderer, this.worldOutput, null);
+      const pixels = new Uint8Array(8 * 8 * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, 8, 8, pixels);
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) > 2) return false;
+      }
+      return true;
+    } catch {
+      return false; // An unavailable readback is not evidence of a black frame.
+    } finally {
+      renderer.setRenderTarget(previous);
+      copy.dispose();
+    }
+  }
+
+  private setCompatibility(enabled: boolean) {
+    this.compatibility = enabled;
+    this.scene.traverse(object => {
+      const material = (object as THREE.Mesh).material;
+      for (const item of Array.isArray(material) ? material : material ? [material] : []) item.needsUpdate = true;
+    });
+    this.buildComposer();
+    this.resize();
+  }
+
   render(dt: number) {
     this.applyCulling();
     if (this.csm) this.setupCsm(this.scene); // newly spawned objects (enemies, weapons, decals)
@@ -400,8 +446,28 @@ export class Renderer {
       const { x: iw, y: ih } = this.internalSize;
       this.camera.setViewOffset(iw, ih, jx, jy, iw, ih);
     }
-    this.composerA.render(dt);
-    if (taa) { this.camera.clearViewOffset(); taa.endFrame(); }
+    try {
+      this.composerA.render(dt);
+    } finally {
+      if (taa) this.camera.clearViewOffset();
+    }
+    if (taa) taa.endFrame();
+    if (!this.compatibility && this.recoverBlankWorld && this.skyHdr && this.remainingWorldChecks > 0) {
+      if (!this.worldIsBlank()) this.remainingWorldChecks = 0;
+      else {
+        this.remainingWorldChecks--;
+        this.blankWorldFrames++;
+        if (this.blankWorldFrames === 2) {
+          this.setCompatibility(true);
+          this.composerA.render(dt);
+          if (this.worldIsBlank()) {
+            // A driver reset or genuinely unlit scene is not fixed by overriding saved settings.
+            this.setCompatibility(false);
+            this.composerA.render(dt);
+          } else console.warn('Black world frame recovery: using compatible graphics for this launch.');
+        }
+      }
+    }
     this.highlightPass.items = this.idle ? [] : this.highlights;
     this.composerB.render(dt);
   }
